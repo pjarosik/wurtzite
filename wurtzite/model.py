@@ -171,3 +171,22 @@ class DislocationDef:
     # frame -- so `half_plane` can be recomputed from the current total
     # distortion at every insertion instead of accumulating it.
     b_ref: np.ndarray = None
+    # F_SigmaN(x_d) of Appendix D -- the total distortion the OTHER dislocations
+    # of the state impose at this one's core (its own field is excluded). Eq.
+    # (35) pushes this dislocation's elemental field forward by it. Set by
+    # dislocations.rotate_dislocation(); None means the identity.
+    F_sigma: np.ndarray = None
+    # (b_e, b_z) [A]: the edge and screw components of the Burgers vector, i.e.
+    # the b of the elemental field of Eq. (18), read ONCE from the Miller
+    # indices this dislocation was defined with.
+    #
+    # They cannot be recovered from `b` later on. `b` starts as Miller indices,
+    # but from the first rotation on it is a CARTESIAN direction (that is how
+    # dislocations.calculate_rotation_matrix_for_vector reads it), carrying no
+    # length -- rotate_dislocation rescales it to the norm it came in with.
+    # Reading such a `b` through cell.to_cartesian_indices again, as
+    # utils.get_be_bz does, is a Miller reading of a Cartesian vector: it gives
+    # 3.18 A only for a b along a_1, and 2.36-3.82 A elsewhere, so the elemental
+    # field of every dislocation NOT lying along OX in the frame at hand came
+    # out mis-scaled by up to 20%. Set by dislocations.displace().
+    be_bz: tuple = None

@@ -36,9 +36,10 @@ import numpy as np
 # colours it draws the dislocations with; normally the palette comes from the
 # state file, so that a dislocation wears the same colour here and in the
 # lattice figures.
-SERIES_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]
+SERIES_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4",
+                 "#8a63d2"]
 # Distinct marker per series, so the identity does not rest on colour alone.
-SERIES_MARKERS = ["o", "s", "^", "D", "v"]
+SERIES_MARKERS = ["o", "s", "^", "D", "v", "P", "X"]
 TEXT_PRIMARY = "#0b0b0b"
 TEXT_SECONDARY = "#52514e"
 MUTED = "#a3a29b"
@@ -54,6 +55,26 @@ def plot_convergence(state, filename, skip=(), fit=True):
     # Colour and marker follow the dislocation, not its position in the plot,
     # so that `--skip` cannot repaint the series that survive it.
     colors = state.get("colors") or SERIES_COLORS
+    # One series per PANEL of the lattice figures, and a panel is not
+    # necessarily the n-th dislocation of the definition list: two dislocations
+    # sharing a core are inserted as one (d_4 + d_5), which shifts everything
+    # after them. The dislocation inserted in a panel is the last one of its
+    # state, so its own label and colour are taken from there; the palette
+    # indexed by the series number is only the fallback, for the state files
+    # written before the labels were recorded.
+    panels = state.get("dislocations") or []
+
+    def series_label(n):
+        if n - 1 < len(panels) and panels[n - 1]:
+            return panels[n - 1][-1].label
+        return f"$d_{{{n}}}$"
+
+    def series_color(n):
+        if n - 1 < len(panels) and panels[n - 1]:
+            color = getattr(panels[n - 1][-1], "color", None)
+            if color:
+                return color
+        return colors[(n - 1) % len(colors)]
 
     fig, ax = plt.subplots(figsize=(5.6, 3.7), constrained_layout=True)
 
@@ -64,7 +85,7 @@ def plot_convergence(state, filename, skip=(), fit=True):
     for n, history in series:
         residuals = np.asarray([r for r, _ in history]) * ANGSTROM
         iterations = np.arange(len(residuals))
-        color = colors[(n - 1) % len(colors)]
+        color = series_color(n)
         marker = SERIES_MARKERS[(n - 1) % len(SERIES_MARKERS)]
 
         if fit:
@@ -86,7 +107,7 @@ def plot_convergence(state, filename, skip=(), fit=True):
         handles.append(Line2D([], [], linestyle="none", marker=marker,
                               markersize=5.5, color=color,
                               markeredgecolor=TEXT_SECONDARY,
-                              markeredgewidth=0.6, label=f"$d_{{{n}}}$"))
+                              markeredgewidth=0.6, label=series_label(n)))
 
     # The stopping criterion is imposed on delta^i = alpha r^i.
     stop_level = tol / alpha * ANGSTROM
@@ -125,7 +146,7 @@ def plot_convergence(state, filename, skip=(), fit=True):
               + ", ".join(f"{n}: {q:.4f}" for (n, _), q in zip(series, ratios)))
         print(f"mean q = {np.mean(ratios):.4f} (1 - alpha = {1 - alpha:.2f})")
     print("iterations to the stopping criterion: "
-          + ", ".join(f"d_{n}: {len(c)}" for n, c in series))
+          + ", ".join(f"{series_label(n)}: {len(c)}" for n, c in series))
 
 
 def main():

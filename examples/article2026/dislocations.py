@@ -112,7 +112,8 @@ def postprocess_dislocations(d_state, miller):
 def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n_points=30000,
              glide_plane_margin=35, points=(), debug=False, only_inv=False, skip_ds=False, skip_atoms=False,
              same_excluded=False, only_noninv=False, plot_local_planes=False, plot_local=False, custom_paths=dict(),
-             method="picard", tol=None):
+             method="picard", tol=None, n_f_sigma_passes=50,
+             f_sigma_tol=1e-12):
     """
     Displaces the given crystal lattice according to the displacements
     caused by the dislocation d.
@@ -128,15 +129,30 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
     :param tol: convergence criterion [A]: the iterations are stopped as soon as
       max_d ||Delta x_d|| < tol. `None` means: always perform `n_iters`
       iterations.
+    :param n_f_sigma_passes: maximum number of passes used to bring the
+      F_SigmaN(x_d) of Eqs. (22) and (24) to their common fixed point at every
+      iteration of Eq. (29); see the loop below. 1 recovers the single pass the
+      code did before. Ignored for method="picard".
+    :param f_sigma_tol: the passes above are stopped as soon as no component of
+      any F_SigmaN(x_d) moves by more than this.
     """
 
     # Move all entities into the coordinate system centered in the dislocation d.
     miller = MillerIndices(crystal=crystal, dislocation=d_n)
     # (n atoms, 3)
     # - The introduced dislocation (move to the (0, 0, 0))
+    # Every dislocation passes through here once, as the one being inserted, and
+    # that is the only moment its `b` is still the Miller triple it was defined
+    # with -- below it becomes [1, 0, 0], the OX axis of its own frame. So this
+    # is where (b_e, b_z) is read off and attached to it, to be carried along
+    # from then on (cf. DislocationDef.be_bz).
+    dn_be_bz = getattr(d_n, "be_bz", None)
+    if dn_be_bz is None:
+        be_n, bz_n = get_be_bz(crystal.cell, d_n.b)
+        dn_be_bz = (float(be_n), float(bz_n))
     initial_dn_local = dataclasses.replace(
         d_n, position=[0.0, 0, 0], b=[1.0, 0.0, 0.0],
-        half_plane=[0.0, 1.0, 0.0], b_ref=[1.0, 0.0, 0.0])
+        half_plane=[0.0, 1.0, 0.0], b_ref=[1.0, 0.0, 0.0], be_bz=dn_be_bz)
     # - Other dislocations
     initial_ds_local = [miller.preprocess_dislocation(d) for d in dislocations]
     # - Atoms
@@ -176,12 +192,31 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
     # dislocations already present, kept from the LAST iteration. Display only.
     dislocation_paths = None
 
-    for i in range(n_iters):
-        if len(d_state.ds) > 1 and not skip_ds:
-            # More than one dislocation -- we need to update the rotation
-            # and location of each previous dislocation.
+    def _settle_f_sigma(d_state):
+        """
+        Brings the F_SigmaN(x_d) of Eq. (22) to their fixed point, at the given
+        (FIXED) positions, and returns the state with the Burgers vectors, the
+        half-planes and the F's rotated accordingly.
 
-            # Rotate dislocations (including the currently added one).
+        One pass over the dislocations is not enough. Eq. (22) carries the
+        elemental field of a dislocation forward by F = F_SigmaN(x_d), the
+        distortion the OTHER dislocations impose at its core, while Eq. (24)
+        builds that distortion out of the very elemental fields that carry an F
+        each: the F's of a configuration are a coupled fixed point. They
+        contract by about a decade per pass, so a single pass leaves ~1.2e-2 in
+        the components of F and ~8e-3 A in the Burgers vector of the three
+        dislocation state (measured after the insertion of d_3). A pass costs
+        one beta_sigma at one point per dislocation -- next to nothing against
+        the line integrals of Eq. (29) -- so it is repeated until F stops
+        moving.
+
+        For method="picard" the Burgers vector is rotated from its CURRENT
+        value ("obrot tylko raz"), so repeating the pass would accumulate the
+        rotations; there the single pass is kept.
+        """
+        n_passes = 1 if method == "picard" else max(int(n_f_sigma_passes), 1)
+        f_deltas = []
+        for _ in range(n_passes):
             new_ds = []
             new_d_rts = []
             for j, d in enumerate(d_state.ds):
@@ -202,7 +237,51 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
                 # IGNORE
                 new_d_rts.append(xp.eye(2))
 
+            # How far the F's moved in this pass. On the very first pass of the
+            # very first iteration the dislocations carry no F yet (None, i.e.
+            # the identity), so there is nothing to compare against.
+            f_deltas = [
+                float(xp.abs(xp.asarray(new.F_sigma)[:2, :2]
+                             - xp.asarray(old.F_sigma)[:2, :2]).max())
+                for new, old in zip(new_ds, d_state.ds)
+                if old.F_sigma is not None and new.F_sigma is not None
+            ]
             d_state = DislocationsState(ds=new_ds, ds_rt=new_d_rts)
+            if f_deltas and max(f_deltas) < f_sigma_tol:
+                break
+        else:
+            if n_passes > 1 and f_deltas:
+                print(f"WARNING: F_SigmaN did not settle in {n_passes} "
+                      f"passes, last change {max(f_deltas):.3e}")
+        return d_state, new_d_rts
+
+    for i in range(n_iters):
+        if len(d_state.ds) > 1 and not skip_ds:
+            # More than one dislocation -- we need to update the rotation
+            # and location of each previous dislocation.
+
+            # Rotate dislocations (including the currently added one).
+            #
+            # Eq. (22) carries the elemental field of a dislocation forward by
+            # F = F_SigmaN(x_d), the distortion the OTHER dislocations impose at
+            # its core, and Eq. (24) builds that distortion out of the very
+            # elemental fields that carry an F each. The F's of a configuration
+            # are therefore a coupled fixed point, and ONE pass over the
+            # dislocations does not reach it: measured on the state obtained
+            # after the insertion of d_3, a single pass per iteration leaves
+            # ~1.2e-2 in the components of F and ~8e-3 A in the Burgers vector,
+            # because Eq. (29) is iterated on the POSITIONS and stops on
+            # max||Delta x|| < tol, which is met after 3-4 iterations while the
+            # F's need ~10 passes to settle (they contract by about a decade
+            # per pass).
+            #
+            # A pass costs one beta_sigma at one point per dislocation -- next
+            # to nothing against the line integrals of Eq. (29) -- so it is
+            # simply repeated here, at FIXED positions, until F stops moving.
+            # For method="picard" the Burgers vector is rotated from its
+            # CURRENT value ("obrot tylko raz"), so repeating the pass would
+            # accumulate the rotations; there the single pass is kept.
+            d_state, new_d_rts = _settle_f_sigma(d_state)
 
             # Number of dislocations already present in the lattice -- their
             # positions are the unknowns of the equation set (29). The position
@@ -280,6 +359,16 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
                 print(f"Converged after {i+1} iteration(s) "
                       f"(max||dx|| = {step:.3e} A < {tol:.3e} A).")
                 break
+
+    # The last thing the loop above did was move the dislocations, and nothing
+    # has rotated them since: the state would be returned with the Burgers
+    # vectors and the F's of Eq. (22) belonging to the positions held BEFORE
+    # that last correction. The correction is below `tol`, but F reacts to it
+    # some forty times over (~1.2e-2 in the components of F for the 3e-4 A last
+    # step of the insertion of d_3), so the F's are settled once more here, at
+    # the final positions.
+    if len(d_state.ds) > 1 and not skip_ds:
+        d_state, _ = _settle_f_sigma(d_state)
 
     current_d_state = d_state
 
@@ -515,8 +604,8 @@ def get_u_new(x, initial_d_state, crystal, d_n, skip_np1, current_d_state,
     atom_local_coordinates instead.
     """
 
-    be, bz = get_be_bz(crystal.cell, d_n.b)
-    x_o = h2d([0.5 * be.item(), 0.0, 0.0])
+    be, bz = get_be_bz_of(crystal, d_n)
+    x_o = h2d([0.5 * float(be), 0.0, 0.0])
     x_dash = x
 
     if exclude_beta is None:
@@ -957,7 +1046,12 @@ def get_integration_path(
                   for i, d in enumerate(d_state.ds)
                   if i not in excluded_dislocations]
     if direction == 0:
-        raise ValueError("there should be no point located exactly at y=0")
+        # The target lies exactly on the cut of the dislocation being inserted,
+        # which happens e.g. when two cores coincide. The displacement is
+        # two-valued there -- it jumps by b across the cut -- so the geometry
+        # offers no side to read off. Integrate from the +OY side; which branch
+        # of the displacement that picks is the choice of the cut itself.
+        direction = xp.asarray(1.0)
 
     x_o = d2h(x_o)
     x_dash = d2h(x_dash)
@@ -1028,8 +1122,8 @@ def get_integration_path(
 
 def get_u(point, d_n, crystal, d_state: DislocationsState,
           exclude_beta: set = None):
-    be, bz = get_be_bz(crystal.cell, d_n.b)
-    x_o = h2d([0.5 * be.item(), 0.0, 0.0])
+    be, bz = get_be_bz_of(crystal, d_n)
+    x_o = h2d([0.5 * float(be), 0.0, 0.0])
     x_dash = point
 
     if exclude_beta is None:
@@ -1177,6 +1271,27 @@ def beta_sigma(points: xp.ndarray, crystal, d_state: DislocationsState,
         return result
 
 
+# The length of the Burgers vector is taken from the Miller indices the
+# dislocation was DEFINED with (DislocationDef.be_bz), not recomputed from its
+# current `b`. See the comment on that field: `b` is a Cartesian direction once
+# the dislocation has been rotated, and reading it as Miller indices -- which is
+# what utils.get_be_bz does -- mis-scales the elemental field of Eq. (18) by up
+# to 20% for every dislocation that does not lie along a_1 in the frame at hand.
+#
+# Set to False to recover the previous behaviour, for comparison.
+USE_REFERENCE_B_LENGTH = True
+
+
+def get_be_bz_of(crystal, d):
+    """
+    (b_e, b_z) [A] of the elemental field of dislocation `d`, Eq. (18).
+    """
+    be_bz = getattr(d, "be_bz", None)
+    if USE_REFERENCE_B_LENGTH and be_bz is not None:
+        return be_bz
+    return get_be_bz(crystal.cell, d.b)
+
+
 def beta_rotated(crystal, d, points, rotation_matrix, dis_tolerance=DIS_TOLERANCE):
     """
     Oblicza macierz b dla punktów `points`, dla dyslokacji d (używamy jej położenia)
@@ -1198,7 +1313,7 @@ def beta_rotated(crystal, d, points, rotation_matrix, dis_tolerance=DIS_TOLERANC
     if rotation_matrix is None:
         return xp.zeros((points.shape[0], 2, 2))
 
-    be, bz = get_be_bz(crystal.cell, d.b)
+    be, bz = get_be_bz_of(crystal, d)
     # Przenieś do układu zaczepionego w dyslokacji (istotne np. dla d1).
     points = h2d(points) - h2d(d.position[:2]).reshape(1, -1)
     points = rotation_matrix.T.dot(points.T).T
@@ -1222,6 +1337,14 @@ def beta(x, be, bz):
     x2_2 = x2 ** 2  # (n_atoms, )
     r2 = x1_2 + x2_2 # (n_atoms, )
 
+    # At a core r = 0, and the expressions below would be inf there -- and
+    # inf * 0 a nan, which np.seterr(invalid="raise") turns into an exception
+    # before the core rows can be overwritten. Hold r away from zero for the
+    # arithmetic; every value computed with the substituted r is replaced by
+    # the regularized one at the end.
+    core_center_atoms = r2 < 1e-15  # (n_atoms, )
+    r2 = xp.where(core_center_atoms, 1.0, r2)
+
     a = be / (4 * xp.pi * (1.0 - NU) * r2 * r2)
     # du / dx1
     b11 = (-1) * a * x2 * (
@@ -1240,10 +1363,11 @@ def beta(x, be, bz):
     result[:, 1, 1] = b22
     result[:, 2, 1] = b32
 
-    # Atoms in the center of dislocation core: just equal 1
-    # (1-beta will be zero)
-    core_center_atoms = r2 < 1e-15  # (natoms, )
-    result[core_center_atoms, :, :] = BETA_ONES
+    # Atoms exactly in the centre of a dislocation core: beta = 0, which is
+    # what Sec. 5.1 extends the field to at the core, and which leaves
+    # F^-1 = 1 - beta = 1, i.e. F = 1 there. (This used to be BETA_ONES, so
+    # that 1 - beta was singular and F did not exist at a core.)
+    result[core_center_atoms, :, :] = 0.0
     return result  # (natoms, 3, 3)
 
 
@@ -1318,6 +1442,14 @@ def dbeta(x, be, bz):
     x2_2 = x2 ** 2
     r2 = x1_2 + x2_2
 
+    # At a core r = 0, and the expressions below would be inf there -- and
+    # inf * 0 a nan, which np.seterr(invalid="raise") turns into an exception
+    # before the core rows can be overwritten. Hold r away from zero for the
+    # arithmetic; every value computed with the substituted r is replaced by
+    # the regularized one at the end.
+    core_center_atoms = r2 < 1e-15  # (n points, )
+    r2 = xp.where(core_center_atoms, 1.0, r2)
+
     # be/(4 pi (1-nu) r^6)
     c = be / (4.0 * xp.pi * (1.0 - NU) * r2 * r2 * r2)
     # bz/(2 pi r^4)
@@ -1353,7 +1485,6 @@ def dbeta(x, be, bz):
     result[:, 2, 1, 1] = db32_dx2
 
     # The core singularity is regularized in the same way as in `beta`.
-    core_center_atoms = r2 < 1e-15
     result[core_center_atoms, ...] = 0.0
     return result  # (n points, 3, 3, 2)
 
@@ -1374,7 +1505,7 @@ def dbeta_rotated(crystal, d, points, rotation_matrix):
     if rotation_matrix is None:
         return xp.zeros((points.shape[0], 2, 2, 2))
 
-    be, bz = get_be_bz(crystal.cell, d.b)
+    be, bz = get_be_bz_of(crystal, d)
     points = h2d(points) - h2d(d.position[:2]).reshape(1, -1)
     points = rotation_matrix.T.dot(points.T).T
     dbetas = dbeta(points, be=be, bz=bz)[:, :2, :2, :]  # (n, 2, 2, 2)
@@ -1967,7 +2098,12 @@ def get_integration_path_via_energy(
             direction = xp.sign(x_dash.squeeze()[1] - y_closest)
 
     if direction == 0:
-        raise ValueError("there should be no point located exactly at y=0")
+        # The target lies exactly on the cut of the dislocation being inserted,
+        # which happens e.g. when two cores coincide. The displacement is
+        # two-valued there -- it jumps by b across the cut -- so the geometry
+        # offers no side to read off. Integrate from the +OY side; which branch
+        # of the displacement that picks is the choice of the cut itself.
+        direction = xp.asarray(1.0)
 
     x_o = h2d(x_o)[:2]
     x_dash = h2d(x_dash)[:2]
@@ -2046,7 +2182,12 @@ def get_integration_path_via_energy_always_direction(
             direction = xp.sign(x_dash.squeeze()[1] - y_closest)
 
     if direction == 0:
-        raise ValueError("there should be no point located exactly at y=0")
+        # The target lies exactly on the cut of the dislocation being inserted,
+        # which happens e.g. when two cores coincide. The displacement is
+        # two-valued there -- it jumps by b across the cut -- so the geometry
+        # offers no side to read off. Integrate from the +OY side; which branch
+        # of the displacement that picks is the choice of the cut itself.
+        direction = xp.asarray(1.0)
 
     x_o = h2d(x_o)[:2]
     x_dash = h2d(x_dash)[:2]
