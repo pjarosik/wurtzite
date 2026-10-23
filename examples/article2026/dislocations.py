@@ -1225,6 +1225,59 @@ def _push_forward(betas, F_sigma):
     return (F.reshape(1, 2, 2) @ betas @ F.T.reshape(1, 2, 2)) / det
 
 
+# Eq. (22) carries the elemental field of a dislocation by F_SigmaN(x_d), the
+# distortion at its CORE -- one constant tensor per dislocation (Appendix D).
+# The slip the dislocation then imposes across its cut is the same vector all
+# along it, while the lattice translation the two lips would have to re-register
+# by is F_SigmaN(x) b_ref, which VARIES along the cut. Measured on the
+# configuration d_7 is inserted into, that translation turns by 16.3 deg between
+# its core and the far end of its cut (and the core value sits at one end of the
+# range), which leaves the rebonded pairs along the cut 0.2-0.7 A too far apart:
+# those are the bonds that disappear from the figures.
+#
+# With this switch on, the push-forward uses the LOCAL F_SigmaN(x) instead:
+#
+#     beta_d(x) = F(x) [R beta(x') R^T] F(x)^T / det F(x),
+#     F(x) = (1 - sum_{k != d} beta_k(x))^-1
+#
+# which is the same formula with the field in place of its value at the core.
+# F(x) is built from the very fields it corrects, so it is iterated a few times
+# (the same fixed point as in displace(), now at every point).
+USE_LOCAL_F_PUSH_FORWARD = False
+# Passes over the dislocations, and the guard against the neighbourhood of
+# ANOTHER core, where 1 - sum beta is singular and F(x) blows up: a point whose
+# det(F) falls outside this window keeps its elemental field unpushed.
+LOCAL_F_PASSES = 3
+LOCAL_F_DET_RANGE = (0.2, 5.0)
+
+
+def _push_forward_local(bare):
+    """
+    Eq. (22) with F taken at the point. `bare` is the list of the rotated but
+    NOT pushed elemental fields, each (n points, 2, 2); the pushed fields are
+    returned in the same order.
+    """
+    if len(bare) < 2:
+        return bare
+    n = bare[0].shape[0]
+    eye = broadcast_eye(2, n)
+    cur = [b.copy() for b in bare]
+    for _ in range(max(int(LOCAL_F_PASSES), 1)):
+        total = sum(cur)
+        new = []
+        for k, b0 in enumerate(bare):
+            F_inv = eye - (total - cur[k])
+            det_inv = xp.linalg.det(F_inv)
+            ok = ((det_inv > 1.0 / LOCAL_F_DET_RANGE[1])
+                  & (det_inv < 1.0 / LOCAL_F_DET_RANGE[0]))
+            F = xp.linalg.inv(xp.where(ok.reshape(-1, 1, 1), F_inv, eye))
+            det = xp.linalg.det(F)
+            pushed = (F @ b0 @ xp.transpose(F, (0, 2, 1))) / det.reshape(-1, 1, 1)
+            new.append(xp.where(ok.reshape(-1, 1, 1), pushed, b0))
+        cur = new
+    return cur
+
+
 def beta_sigma(points: xp.ndarray, crystal, d_state: DislocationsState,
                exclude_beta: Optional[Set] = None,
                return_beta: Optional[int] = None, return_all_beta: bool = False, debug=False):
@@ -1242,27 +1295,29 @@ def beta_sigma(points: xp.ndarray, crystal, d_state: DislocationsState,
     returned_beta = None
     betas = []
 
-    for i, (d, _) in enumerate(zip(d_state.ds, d_state.ds_rt)):
+    included = [i for i in range(len(d_state.ds)) if i not in exclude_beta]
+    # Oblicz macierz obrotu z obecnego układu punktów / dyslokacji (patrz
+    # pierwszy komentarz tej funkcji) do układu, gdzie OX jest równoległa z
+    # wektorem Burgersa, i policz beta dla każdej dyslokacji.
+    per_d = [
+        beta_rotated(
+            points=points,
+            crystal=crystal,
+            d=d_state.ds[i],
+            rotation_matrix=calculate_rotation_matrix_for_vector(v=d_state.ds[i].b),
+            push=not USE_LOCAL_F_PUSH_FORWARD,
+        )
+        for i in included
+    ]
+    if USE_LOCAL_F_PUSH_FORWARD:
+        per_d = _push_forward_local(per_d)
 
-        # Dla każdej dyslokacji `d`:
-
-        if i not in exclude_beta:
-            # Oblicz macierz obrotu z obecnego układu punktów / dyslokacji
-            # (patrz pierwszy komentarz tej funkcji) do układu, gdzie
-            # OX jest równoległa z wektorem Burgersa
-            rt = calculate_rotation_matrix_for_vector(v=d.b)
-            # Policz beta.
-            beta = beta_rotated(
-                points=points,
-                crystal=crystal,
-                d=d,
-                rotation_matrix=rt,
-            )
-            # Dodaj betę do wynikowej sumy.
-            result += beta
-            if return_beta == i:
-                returned_beta = beta
-            betas.append(beta)
+    for i, beta in zip(included, per_d):
+        # Dodaj betę do wynikowej sumy.
+        result += beta
+        if return_beta == i:
+            returned_beta = beta
+        betas.append(beta)
     if returned_beta is not None:
         return result, returned_beta
     elif return_all_beta:
@@ -1292,7 +1347,8 @@ def get_be_bz_of(crystal, d):
     return get_be_bz(crystal.cell, d.b)
 
 
-def beta_rotated(crystal, d, points, rotation_matrix, dis_tolerance=DIS_TOLERANCE):
+def beta_rotated(crystal, d, points, rotation_matrix, dis_tolerance=DIS_TOLERANCE,
+                 push=True):
     """
     Oblicza macierz b dla punktów `points`, dla dyslokacji d (używamy jej położenia)
     oraz dla macierzy obrotu do danej dyslokacji `rotation_matrix`.
@@ -1321,6 +1377,8 @@ def beta_rotated(crystal, d, points, rotation_matrix, dis_tolerance=DIS_TOLERANC
     rm = rotation_matrix[:2, :2].reshape(1, 2, 2)
     # KLUCZOWA INSTRUKCJA
     betas = rm @ betas @ rm.transpose((0, 2, 1))
+    if not push:
+        return betas
     # Eq. (35): carry the elemental field forward by the deformation the other
     # dislocations have already imposed at this one's core.
     return _push_forward(betas, getattr(d, "F_sigma", None))

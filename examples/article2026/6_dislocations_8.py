@@ -164,9 +164,8 @@ DISLOCATION_COLORS = [
     "#2a78d6",  # d_2 -- blue
     "#0b6b3a",  # d_3 -- dark green
     "#1baf7a",  # d_4 -- aqua
-    "#eda100",  # d_5 -- yellow (the partner of d_4, in its core)
-    "#e87ba4",  # d_6 -- magenta
-    "#8a63d2",  # d_7 -- violet
+    "#e87ba4",  # d_5 -- magenta
+    "#8a63d2",  # d_6 -- violet
 ]
 
 dislocations = [
@@ -196,75 +195,58 @@ dislocations = [
         plane=(0, 0, 1),
         color=DISLOCATION_COLORS[2]
     ),
-    # d_4 and d_5 share one core, about one unit cell to the right of and one
-    # below the position d_4 used to have. Their glide planes lie along their
-    # Burgers vectors: the 60 deg line for [1 1 0] and the 120 deg line for
-    # [0 -1 0]. A cut is traced from the core along -b, so d_4's cut runs DOWN
-    # and to the left at 240 deg and d_5's UP and to the left at 120 deg.
+    # d_4 carries 1/3[1 1 -2 0], i.e. [1 1 0] in the three-index notation used
+    # here, so its Burgers vector points at 60 deg and not along OX as in the
+    # earlier version of this example. A cut is traced from the core along -b,
+    # so d_4's cut runs DOWN and to the left, at 240 deg. Everything else about
+    # the configuration -- the other five cores and their Burgers vectors -- is
+    # as it was.
     #
-    # The two Burgers vectors add up to [1 0 0], i.e. the pair is exactly the
-    # [1 0 0] edge dislocation d_4 used to carry, split into two partials
-    # sharing a core. Its field is the field of that single dislocation
-    # exactly, because beta is linear in b. What the pair does NOT share with
-    # it is the CUT: the pair cuts the crystal along two rays, at 240 and 120
-    # deg, where the single [1 0 0] cuts along one, at 180 deg, exactly between
-    # them. The lattice therefore differs by one whole b inside that wedge.
-    # See the answer in the org file.
+    # The site follows the direction of b and was measured, not guessed. The
+    # site the old [1 0 0] dislocation occupied, (2.82, 21.54), is wrong for
+    # [1 1 0]: the core comes out as a 6-ring with a 4-ring beside it, with the
+    # tee 1.25 A from the centre of that ring, where every other core here is
+    # an 8-ring with the tee 0.45-0.72 A from its centre.
     #
-    # The pair sits where the single [1 0 0] dislocation of the earlier version
-    # of this example sat. That is the principled choice: the merged pair IS
-    # that dislocation -- same Burgers vector, same field -- so it belongs at
-    # its site. Measured by inserting into the d_1 ... d_3 configuration and
-    # taking the size of the face of the bond graph that holds the core, the
-    # pair comes out as an 8-ring there, the core type of d_1, d_2 and d_3,
-    # and the three earlier cores stay 8-rings as well.
+    # [1 1 0] was therefore inserted into the d_1 ... d_3 configuration at a
+    # grid of sites covering one unit cell, (2.82, 21.54) + i a_1/4 + j a_2/4,
+    # and each core was measured by the face of the bond graph that holds it.
+    # (1.627, 23.605) is the clear winner: an 8-ring with the tee 0.40 A from
+    # its centre, the best of any core in this example, and d_1, d_2 and d_3
+    # keep their 8-rings. The other sites give 4-, 6-, 10- and 12-rings, or a
+    # tee 0.84-1.57 A off the centre; two of them tear the lattice apart.
     #
-    # The site is NOT interchangeable with a nearby one, and it depends on the
-    # SIGN of b: at the site used while d_4 + d_5 summed to [-1 0 0] (the
-    # 8-ring site of d_6 moved by -7 a_1 - a_2, where the sum came out as an
-    # 8-ring) the pair summing to [1 0 0] gives a 4-ring instead, and d_4
-    # alone a 12-ring.
-    #
-    # With the cores coincident d_4 lies exactly on d_5's cut, where the
-    # displacement is two-valued; `get_integration_path` picks the +OY branch
-    # there, and beta(0, 0) = 0 leaves F = 1 at the shared core (`dislocations`).
+    # Why a shift is needed at all: the lattice around a fresh core slides by
+    # about -b/2 -- `x_o` in `dislocations` puts the reference point of the
+    # Love solution at +b/2 -- so the ring that forms around the core is not
+    # the ring that was there before the insertion.
     wzt.model.DislocationDef(
         label="$d_4$",
         b=[1, 1, 0],
-        position=[2.82, 21.54, 0],
+        position=[1.627, 23.605, 0],
         plane=(0, 0, 1),
         color=DISLOCATION_COLORS[3]
     ),
     wzt.model.DislocationDef(
         label="$d_5$",
-        b=[0, -1, 0],
-        position=[2.82, 21.54, 0],
+        b=[1, 1, 0],
+        position=[18.57, 18.92, 0] + offset_0,
         plane=(0, 0, 1),
         color=DISLOCATION_COLORS[4]
     ),
     wzt.model.DislocationDef(
         label="$d_6$",
-        b=[1, 1, 0],
-        position=[18.57, 18.92, 0] + offset_0,
-        plane=(0, 0, 1),
-        color=DISLOCATION_COLORS[5]
-    ),
-    wzt.model.DislocationDef(
-        label="$d_7$",
         b=[0, -1, 0],
         position=[14.01, 4.74, 0] + offset_0,
         plane=(0, 0, 1),
-        color=DISLOCATION_COLORS[6]
+        color=DISLOCATION_COLORS[5]
     )
 ]
-# How many of the dislocations above are actually inserted. Set to 5 to stop
-# after the coincident pair d_4 + d_5 and look at what the five give, instead of
-# waiting for d_6 and d_7; the field of view and the length of the cuts below
-# follow from the dislocations that are inserted, so they adapt. Set to
-# len(dislocations) for the whole configuration.
-#
-# NOTE d_4 and d_5 share a core and are inserted as ONE dislocation, so the
-# seven definitions give SIX panels: d_1, d_2, d_3, d_4+d_5, d_6, d_7.
+# How many of the dislocations above are actually inserted. Set to 4 to stop
+# after d_4 and look at what the four give, instead of waiting for d_5 and
+# d_6; the field of view and the length of the cuts below follow from the
+# dislocations that are inserted, so they adapt. Set to len(dislocations) for
+# the whole configuration.
 n_dislocations = len(dislocations)
 dislocations = dislocations[:n_dislocations]
 # How far the cut is traced from the core [A]. `get_glide_plane` integrates the
@@ -357,8 +339,10 @@ def main(params):
         # b, and Eq. (29) has no side to integrate from there -- in the
         # six-dislocation example it threw the lattice apart. So the pair is
         # not inserted twice. The insertion of the partner is taken back, the
-        # configuration returns to what it was before (d_1 ... d_3 here), and
-        # the single merged dislocation goes in instead.
+        # configuration returns to what it was before it, and the single merged
+        # dislocation goes in instead. (The six dislocations defined above have
+        # six distinct cores, so nothing below is exercised by this run; it is
+        # kept for the coincident-pair variant of the example.)
         #
         # The lattice, the dislocations and the glide planes are rolled back,
         # but the RECORD of the insertion that was taken back is kept: its
@@ -441,22 +425,19 @@ def main(params):
         # 1.93 + tolerance.
         #
         # It used to be 0.55, i.e. 2.48 A, and that cut the lattice where it is
-        # strained: along the cut of d_7 and next to d_2 the bonds stretch to
-        # 2.49-2.69 A, so they vanished from the figure and left atoms hanging
-        # with two bonds, as if the crystal had holes in it.
+        # strained: where the cuts of the last dislocations run, the bonds
+        # stretch past 2.48 A, so they vanished from the figure and left atoms
+        # hanging with two bonds, as if the crystal had holes in it.
         #
         # 0.77, i.e. 2.70 A, draws all of them. It is chosen from the spectrum
-        # of interatomic distances of the last panel: the stretched bonds end
-        # at 2.690 A (the last one lies on the cut of d_7) and the next pair
-        # that is NOT bonded is 2.833 A apart, so the whole window 2.70-2.83 A
-        # gives the same figure. The price is one atom at the core of d_4,
-        # panel (c), which then shows four bonds -- its fourth neighbour is at
-        # 2.651 A, i.e. CLOSER than the bond on the cut of d_7, so no single
-        # cutoff can draw one and not the other; at a core that is a real
-        # neighbour and not an artefact.
+        # of interatomic distances, which has a clean gap around it in every
+        # panel: in the last one the stretched bonds that must be drawn end at
+        # 2.608 A and the closest pair that must NOT be bonded is 2.783 A
+        # apart, so the whole window 2.61-2.78 A gives the same figure (the
+        # earlier panels leave even more room: 2.57 against 2.94).
         #
         # What stays unbonded at 2.70 A is one atom per dislocation, with its
-        # nearest free partner 2.83 A away or more: the dangling bond where the
+        # nearest free partner 2.78 A away or more: the dangling bond where the
         # extra half-plane ends, i.e. the core itself.
         l = wzt.generate.update_bonds(l, tolerance=0.77)
         # Draw atoms.
@@ -510,9 +491,10 @@ def main(params):
         # Save to the image files (.svg for viewing, .pdf ready to be included
         # in the LaTeX sources of the paper).
         # Numbered by PANEL, not by the position in `dislocations`: a merge
-        # takes an insertion back but keeps its figure, so the panels of the
-        # seven definitions are d_1, d_2, d_3, d_4, d_4+d_5, d_6, d_7 -- one
-        # more than there are dislocations in the final configuration.
+        # takes an insertion back but keeps its figure, so with coincident
+        # cores there are more panels than dislocations in the final
+        # configuration. With the six definitions below no two cores coincide,
+        # so the panels are simply d_1 ... d_6.
         panel = n_ready_dislocations + len(ls)
         for extension in ("svg", "pdf"):
             filename = f"{filename_prefix}_dislocation_{panel}.{extension}"
