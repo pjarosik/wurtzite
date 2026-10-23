@@ -2061,6 +2061,19 @@ def displace_glide_plane(glide_plane, atoms_local, u_atoms, sigma=2.0,
     return h2d(result)
 
 
+# Trace the glide plane tangent to `b` at the core (see the comment inside
+# get_glide_plane), instead of tangent to F e_1. It does what it promises --
+# with the lattice correction on it halves the angle between the tee, drawn
+# from `b`, and the glide line, drawn from the traced curve: 14.1 -> 7.6 deg at
+# d_6 and 9.2 -> 7.8 deg at d_4 -- but the traced curve is not only drawn. It
+# is what get_integration_path_via_energy splits the lattice graph along, so
+# changing it moves atoms: measured against the same run without it, by up to
+# 2.9 A, and the configuration comes out worse -- two 12-rings instead of none
+# and the cuts of d_5 and d_6 grazing the atoms at 0.33 and 0.28 A. Off until
+# the drawn curve and the curve the graph is split along are separated.
+TRACE_GLIDE_PLANE_ALONG_B = False
+
+
 def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
                     atoms_local=None):
     d_n = d_state.ds[dislocation_nr]
@@ -2070,6 +2083,37 @@ def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
     ts = []
     bs21 = []
     bs22 = []
+    # Eq. (29) traces the material image of the reference plane X^2 = const,
+    # whose tangent is F e_1 -- the direction the REFERENCE glide direction is
+    # carried to. That is the Burgers direction only while `b` is itself
+    # F b_ref, which is what rotate_dislocation produces with the lattice
+    # correction off. With it on, `b` is the direction of M^-1 b_lattice
+    # instead, and the plane traced from F e_1 is no longer tangent to it: the
+    # tee, drawn from `b`, and the glide line, drawn from this curve, come
+    # apart by up to 14 deg.
+    #
+    # The plane is therefore traced as the image of the reference plane
+    # n . X = const, with n fixed at the core so that the image is tangent to
+    # `b` there, i.e. n perpendicular to F^-1 b. Writing F^-1 = 1 - beta_Sigma,
+    # the condition n . (F^-1 dx) = 0 gives
+    #
+    #     dx^2 / dx^1 = -(n . F^-1 e_1) / (n . F^-1 e_2),
+    #
+    # which is Eq. (29) again for n = e_2. The reduction is exact: with the
+    # correction off, F^-1 b is parallel to e_1, so n is e_2 and the formula
+    # below is the old one term for term.
+    normal = np.asarray([0.0, 1.0])
+    if TRACE_GLIDE_PLANE_ALONG_B and USE_LATTICE_BURGERS_CORRECTION:
+        core_pt = np.asarray(d2h(d_n.position), dtype=float)[:2].reshape(1, -1)
+        core_beta = d2h(beta_sigma(points=core_pt, crystal=crystal,
+                                   d_state=d_state,
+                                   exclude_beta={dislocation_nr})).squeeze()
+        b_loc = np.asarray(d2h(d_n.b), dtype=float)[:2]
+        b_loc = b_loc / max(np.linalg.norm(b_loc), 1e-12)
+        ref_dir = (np.eye(2) - core_beta).dot(b_loc)
+        normal = np.asarray([-ref_dir[1], ref_dir[0]])
+        normal = normal / max(np.linalg.norm(normal), 1e-12)
+
     def func(t, y):
         point = np.asarray([t, y.item()]).reshape(1, -1)
         betas, all_betas = beta_sigma(
@@ -2087,7 +2131,9 @@ def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
         bs21.append(tuple([b.squeeze()[1, 0] for b in all_betas]))
         bs22.append(tuple([b.squeeze()[1, 1] for b in all_betas]))
 
-        return -np.asarray([F_inv[1, 0] / F_inv[1, 1]])
+        num = normal.dot(F_inv[:, 0])
+        den = normal.dot(F_inv[:, 1])
+        return -np.asarray([num / den])
     position = d_n.position
     if isinstance(position, xp.ndarray):
         position = d2h(position)
