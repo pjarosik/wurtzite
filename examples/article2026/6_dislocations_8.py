@@ -2,7 +2,8 @@ import pickle
 from datetime import datetime
 
 from dislocations import *
-from glide_planes import clip_glide_plane, draw_glide_plane
+from glide_planes import (clip_glide_plane, draw_glide_plane,
+                          snap_to_bond_midpoints)
 import wurtzite as wzt
 import math
 from pathlib import Path
@@ -128,6 +129,16 @@ gp_style = dict(linewidth=linewidth, lip_offset=gp_lip_offset,
 # as smooth at 0.5 A from a core (turn <= 0.39 deg per 0.1 A step) as it is in
 # the bulk, so the exclusion is now a statement about the physics only.
 gp_core_radius = 1.0
+# The glide plane is drawn through the midpoints of the bonds it crosses (see
+# snap_to_bond_midpoints). `gp_bond_tolerance` must be the tolerance the bonds
+# in the figure are drawn with, so that the line is snapped to the bonds the
+# reader actually sees. `gp_midpoint_core_radius` [A] drops the midpoints
+# inside a core ring, where the bonds spanning the cut get short and irregular
+# and the chords between their midpoints cut the corner: at 2.0 A the drawn
+# line keeps 0.73-0.88 A from the nearest atom, against 0.42 A without it and
+# 0.918 A for a cut exactly half way between two rows.
+gp_bond_tolerance = 0.77
+gp_midpoint_core_radius = 2.0
 
 # offset_0: The offset that will be added to the position of each
 # dislocation.
@@ -467,7 +478,7 @@ def main(params):
         # What stays unbonded at 2.70 A is one atom per dislocation, with its
         # nearest free partner 2.78 A away or more: the dangling bond where the
         # extra half-plane ends, i.e. the core itself.
-        l = wzt.generate.update_bonds(l, tolerance=0.77)
+        l = wzt.generate.update_bonds(l, tolerance=gp_bond_tolerance)
         # Draw atoms.
         fig, ax = wzt.visualization.plot_atoms_2d(l, xlim=xlim, ylim=ylim, figsize=figsize)
         # Draw tees.
@@ -504,6 +515,16 @@ def main(params):
             segments = clip_glide_plane(plane, l.coordinates, cores,
                                         core_radius=gp_core_radius,
                                         bbox=(xlim, ylim))
+            # Redraw each piece through the midpoints of the bonds it crosses.
+            # Those midpoints lie on the cut surface, so the line ends up
+            # between the two atomic rows by construction instead of wherever
+            # the integrated curve of Eq. (29) happened to drift to. Drawing
+            # only -- no atom is touched.
+            segments = [snap_to_bond_midpoints(
+                            s, l.coordinates, l.atomic_number, cores,
+                            bond_cutoff=1.93 + gp_bond_tolerance,
+                            core_radius=gp_midpoint_core_radius)
+                        for s in segments]
             segments_per_dislocation.append(segments)
             # d_1 ... d_{i-1} dashed, d_i solid.
             is_last = (k == len(drawn) - 1)
