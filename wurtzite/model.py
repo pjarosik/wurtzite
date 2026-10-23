@@ -161,6 +161,13 @@ class DislocationDef:
     plane: tuple
     label: str = "d"
     color: str = "brown"
+    # Which line stands for the glide plane of this dislocation in the figures:
+    # "traced" -- the cut as the ODE of Eq. (29) traces it; "midpoints" -- the
+    # polyline through the midpoints of the bonds that cut crosses, which
+    # follows the deformed lattice without any integration (see
+    # examples/article2026/glide_planes.py). Presentation only, like `label`
+    # and `color`; None leaves the choice to the drawing script.
+    glide_plane_line: str = None
     # Direction of the trace of the extra half-plane in the CURRENT (deformed)
     # configuration. The half-plane is a material plane, so its trace is carried
     # by the distortion field F and is perpendicular to b only in the reference

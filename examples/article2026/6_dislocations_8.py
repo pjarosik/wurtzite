@@ -129,30 +129,46 @@ gp_style = dict(linewidth=linewidth, lip_offset=gp_lip_offset,
 # as smooth at 0.5 A from a core (turn <= 0.39 deg per 0.1 A step) as it is in
 # the bulk, so the exclusion is now a statement about the physics only.
 gp_core_radius = 1.0
-# The glide plane is drawn through the midpoints of the bonds it crosses (see
-# snap_to_bond_midpoints). `gp_bond_tolerance` must be the tolerance the bonds
-# in the figure are drawn with, so that the line is snapped to the bonds the
-# reader actually sees. `gp_midpoint_core_radius` [A] drops the midpoints that
-# lie closer than this to a core. It used to be 2.0, to hide the chords that
-# cut the corner around a core; now that snap_to_bond_midpoints rounds those
-# corners it is simply the radius the clipping already keeps the line out of,
-# and the drawn line reaches as far towards each core as the clipped curve
-# does. Over the six panels that is 18 A more line for 0.04 A of clearance
-# (0.64 A from the nearest atom at worst, against 0.68 A at 2.0 A and 0.52 A
-# for the integrated curve the line is snapped from; a cut exactly half way
-# between two rows gives 0.918 A).
+# Which line stands for a glide plane in the figures. There are two, and the
+# choice is made per dislocation, by `glide_plane_line` in its definition
+# below; `gp_line_default` is what a dislocation that does not state one gets.
+#
+#   "traced"    -- the cut as the ODE of Eq. (29) traces it. It is the cut the
+#                  lattice was actually torn along, so it is what the figure
+#                  should show wherever it can be shown: it carries the
+#                  curvature the total distortion field gives the cut.
+#   "midpoints" -- the polyline through the midpoints of the bonds that cut
+#                  crosses (see snap_to_bond_midpoints). Those midpoints lie
+#                  on the cut surface by construction, so the line cannot run
+#                  into an atom; what it gives up is that it no longer follows
+#                  Eq. (29), only the bonds Eq. (29) picked out. A device for
+#                  the figures, not a statement about the cut.
+#
+# d_4 and d_5 are drawn through the midpoints. Their traced cuts pass closest
+# to the atoms of all six (0.645 and 0.569 A, against 0.67-0.79 A for the
+# rest), close enough that the line reads as if it went through a row rather
+# than between two; drawn through the midpoints they keep 0.89 and 0.75 A,
+# against the 0.918 A of a cut exactly half way between two rows.
+gp_line_default = "traced"
+# `gp_bond_tolerance` must be the tolerance the bonds in the figure are drawn
+# with, so that the line is snapped to the bonds the reader actually sees.
+# `gp_midpoint_core_radius` [A] drops the midpoints that lie closer than this
+# to a core. It used to be 2.0, to hide the chords that cut the corner around
+# a core; now that snap_to_bond_midpoints rounds those corners it is simply
+# the radius the clipping already keeps the line out of, so the line reaches
+# as far towards each core as the traced one does.
 gp_bond_tolerance = 0.77
 gp_midpoint_core_radius = gp_core_radius
 # The midpoints stop at the last bond the cut crosses, which is short of where
 # the clipping decided the line should end -- by up to a bond length in the
 # bulk, and by more at the border of the crystal, where the last rows are no
-# longer bonded across the cut. `gp_midpoint_extension` [A] is the longest
-# straight extrapolation added at an end of a piece to carry it back out to
-# the end of the clipped curve.
+# longer bonded across the cut. `gp_midpoint_extension` [A] is how far an end
+# of a piece may be carried out along the traced cut to reach that end.
 gp_midpoint_extension = 3.0
-# Pieces shorter than this [A] are not drawn: they are the stubs the clipping
-# leaves at the border of the figure (0.6-0.7 A, i.e. a single dash), too
-# short to read as a cut and easy to mistake for a mark on the lattice.
+# Pieces shorter than this [A] are not drawn, whichever line is chosen: they
+# are the stubs the clipping leaves at the border of the figure (0.4-0.7 A,
+# i.e. a single dash), too short to read as a cut and easy to mistake for a
+# mark on the lattice.
 gp_min_length = 1.5
 
 # offset_0: The offset that will be added to the position of each
@@ -256,6 +272,9 @@ dislocations = [
     # cut clears the atoms by 0.644 A, which is in line with the other five.
     wzt.model.DislocationDef(
         label="$d_4$",
+        # Drawn through the bond midpoints, not along the traced cut: see
+        # `gp_line_default` above.
+        glide_plane_line="midpoints",
         b=[1, 1, 0],
         position=[1.627, 23.605, 0],
         plane=(0, 0, 1),
@@ -283,6 +302,9 @@ dislocations = [
     # clearance at 0.30-0.35 A or turned the core into a 12-ring.
     wzt.model.DislocationDef(
         label="$d_5$",
+        # Drawn through the bond midpoints, not along the traced cut: see
+        # `gp_line_default` above.
+        glide_plane_line="midpoints",
         b=[1, 1, 0],
         position=[18.221, 19.115, 0] + offset_0,
         plane=(0, 0, 1),
@@ -530,22 +552,28 @@ def main(params):
             segments = clip_glide_plane(plane, l.coordinates, cores,
                                         core_radius=gp_core_radius,
                                         bbox=(xlim, ylim))
-            # Redraw each piece through the midpoints of the bonds it crosses.
-            # Those midpoints lie on the cut surface, so the line ends up
-            # between the two atomic rows by construction instead of wherever
-            # the integrated curve of Eq. (29) happened to drift to. Drawing
-            # only -- no atom is touched.
-            # A piece may come back as several: the midpoints are dropped
-            # inside a core ring, and what is left on either side is a piece
-            # of its own.
-            segments = [out
-                        for s in segments
-                        for out in snap_to_bond_midpoints(
-                            s, l.coordinates, l.atomic_number, cores,
-                            bond_cutoff=1.93 + gp_bond_tolerance,
-                            core_radius=gp_midpoint_core_radius,
-                            max_extension=gp_midpoint_extension,
-                            min_length=gp_min_length)]
+            if (d.glide_plane_line or gp_line_default) == "midpoints":
+                # Redraw each piece through the midpoints of the bonds it
+                # crosses. Those midpoints lie on the cut surface, so the line
+                # ends up between the two atomic rows by construction instead
+                # of wherever the traced curve of Eq. (29) happened to drift
+                # to. Drawing only -- no atom is touched.
+                # A piece may come back as several: the midpoints are dropped
+                # inside a core ring, and what is left on either side is a
+                # piece of its own.
+                segments = [out
+                            for s in segments
+                            for out in snap_to_bond_midpoints(
+                                s, l.coordinates, l.atomic_number, cores,
+                                bond_cutoff=1.93 + gp_bond_tolerance,
+                                core_radius=gp_midpoint_core_radius,
+                                max_extension=gp_midpoint_extension,
+                                min_length=gp_min_length)]
+            else:
+                segments = [s for s in segments
+                            if np.linalg.norm(np.diff(np.asarray(s)[:, :2],
+                                                      axis=0),
+                                              axis=1).sum() >= gp_min_length]
             segments_per_dislocation.append(segments)
             # d_1 ... d_{i-1} dashed, d_i solid.
             is_last = (k == len(drawn) - 1)
