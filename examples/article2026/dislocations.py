@@ -373,13 +373,34 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
 
     current_d_state = d_state
 
-    # Find glide planes
+    # Find glide planes.
+    #
+    # Two sets, because the curve has two jobs that pull apart once
+    # USE_LATTICE_BURGERS_CORRECTION turns `b` into the direction of
+    # M^-1 b_lattice. `glide_planes` is the one Eq. (29) gives, the image of
+    # the reference plane X^2 = const; it is what get_integration_path_via_energy
+    # splits the lattice graph along, and it must not change or the atoms move.
+    # `glide_planes_draw` is the one the figures show, traced tangent to `b` at
+    # the core so that it agrees with the tee, which is drawn from `b`. With
+    # the correction off the two are the same curve term for term.
     glide_planes = []
     for i in range(len(d_state.ds)):
         glide_plane = find_glide_plane(
             crystal, initial_d_state, margin=glide_plane_margin, dislocation_nr=i, debug=True,
             atoms_local=initial_atoms_local)
         glide_planes.append(glide_plane)
+    draw_normal_from_b = (TRACE_GLIDE_PLANE_ALONG_B
+                          and USE_LATTICE_BURGERS_CORRECTION)
+    if draw_normal_from_b:
+        glide_planes_draw = [
+            find_glide_plane(
+                crystal, initial_d_state, margin=glide_plane_margin,
+                dislocation_nr=i, atoms_local=initial_atoms_local,
+                normal_from_b=True)
+            for i in range(len(d_state.ds))
+        ]
+    else:
+        glide_planes_draw = glide_planes
 
     if plot_local:
         # DEBUG PLOTTING
@@ -512,15 +533,15 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
     # obtained after the current dislocation is inserted (that is the
     # configuration in which the atoms are drawn).
     if skip_atoms:
-        glide_planes_displaced = glide_planes
+        glide_planes_displaced = glide_planes_draw
     else:
         glide_planes_displaced = [
             displace_glide_plane(g, atoms_local=initial_p, u_atoms=u_atoms)
-            for g in glide_planes
+            for g in glide_planes_draw
         ]
 
     log.log(d_state=current_d_state, u_atoms=u_atoms,
-        glide_planes=glide_planes,
+        glide_planes=glide_planes_draw,
         points=output_points,
         integration_paths=aux["integration_paths"],
         energy=aux["energies"],
@@ -2061,21 +2082,33 @@ def displace_glide_plane(glide_plane, atoms_local, u_atoms, sigma=2.0,
     return h2d(result)
 
 
-# Trace the glide plane tangent to `b` at the core (see the comment inside
-# get_glide_plane), instead of tangent to F e_1. It does what it promises --
-# with the lattice correction on it halves the angle between the tee, drawn
-# from `b`, and the glide line, drawn from the traced curve: 14.1 -> 7.6 deg at
-# d_6 and 9.2 -> 7.8 deg at d_4 -- but the traced curve is not only drawn. It
-# is what get_integration_path_via_energy splits the lattice graph along, so
-# changing it moves atoms: measured against the same run without it, by up to
-# 2.9 A, and the configuration comes out worse -- two 12-rings instead of none
-# and the cuts of d_5 and d_6 grazing the atoms at 0.33 and 0.28 A. Off until
-# the drawn curve and the curve the graph is split along are separated.
+# Trace the DRAWN glide plane tangent to `b` at the core (see the comment
+# inside get_glide_plane) instead of tangent to F e_1. The curve the lattice
+# graph is split along is left alone either way -- `displace` now keeps the
+# two apart -- so turning this on moves no atom: checked, the configuration
+# comes out identical with the switch on and with it off.
+#
+# It closes some of the angle between the tee, drawn from `b`, and the glide
+# line: 14.1 -> 7.6 deg at d_6 and 9.2 -> 7.8 deg at d_4. It still ships off,
+# because the measurement it makes possible says the mismatch is not a drawing
+# fault. A cut runs BETWEEN two atomic rows, and the curve traced tangent to
+# `b` does not: it comes within 0.034 A of an atom at d_6, 0.21 A at d_1 and
+# 0.33 A at d_5, where the curve of Eq. (29) keeps 0.51-0.80 A. The lattice
+# tears along F b_ref, so that is where the drawn line belongs.
+#
+# What the angle really measures is a property of
+# USE_LATTICE_BURGERS_CORRECTION: it buys an exactly lattice-valued Burgers
+# vector, Eq. (23), at the price of that vector no longer lying in the plane
+# the lattice tears along. For an edge dislocation the two coincide by
+# definition, so the correction is not complete as it stands -- the reference
+# glide plane would have to be chosen so that its material image carries the
+# corrected `b`, and in the reference lattice that plane is fixed by
+# crystallography. This switch is kept as the diagnostic that shows it.
 TRACE_GLIDE_PLANE_ALONG_B = False
 
 
 def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
-                    atoms_local=None):
+                    atoms_local=None, normal_from_b=False):
     d_n = d_state.ds[dislocation_nr]
     # NOTE: y0 must be determined for the system located in d2
     f21 = []
@@ -2103,7 +2136,7 @@ def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
     # correction off, F^-1 b is parallel to e_1, so n is e_2 and the formula
     # below is the old one term for term.
     normal = np.asarray([0.0, 1.0])
-    if TRACE_GLIDE_PLANE_ALONG_B and USE_LATTICE_BURGERS_CORRECTION:
+    if normal_from_b:
         core_pt = np.asarray(d2h(d_n.position), dtype=float)[:2].reshape(1, -1)
         core_beta = d2h(beta_sigma(points=core_pt, crystal=crystal,
                                    d_state=d_state,
@@ -2163,11 +2196,12 @@ def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
 
 
 def find_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
-                     atoms_local=None):
+                     atoms_local=None, normal_from_b=False):
     return h2d(get_glide_plane(crystal=crystal, d_state=d_state,
                                dislocation_nr=dislocation_nr,
                                margin=margin, debug=debug,
-                               atoms_local=atoms_local))
+                               atoms_local=atoms_local,
+                               normal_from_b=normal_from_b))
 
 
 def calculate_energies(l, local_coordinates, d_state):
