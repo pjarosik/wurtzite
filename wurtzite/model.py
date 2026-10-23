@@ -190,3 +190,12 @@ class DislocationDef:
     # field of every dislocation NOT lying along OX in the frame at hand came
     # out mis-scaled by up to 20%. Set by dislocations.displace().
     be_bz: tuple = None
+    # (b_e, b_z) [A] as the dislocation was DEFINED, kept untouched for good.
+    # `be_bz` above is what the elemental field of Eq. (18) is actually built
+    # with, and dislocations.USE_LATTICE_BURGERS_CORRECTION rewrites it at
+    # every rotation so that the field of Eq. (22) encircles the lattice
+    # translation. That correction has to be recomputed from the DEFINED value
+    # each time and not from the last corrected one, or it compounds over the
+    # passes of _settle_f_sigma -- hence this second copy. Set by
+    # dislocations.displace() beside `be_bz`.
+    be_bz_ref: tuple = None

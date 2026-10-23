@@ -220,6 +220,14 @@ dislocations = [
     # about -b/2 -- `x_o` in `dislocations` puts the reference point of the
     # Love solution at +b/2 -- so the ring that forms around the core is not
     # the ring that was there before the insertion.
+    #
+    # Moving d_4 a further -0.20 A across its cut, the way d_5 below is moved,
+    # was tried and rejected: it takes the clearance of the cut the wrong way,
+    # 0.644 -> 0.425 A, although the rigid-shift estimate promised 0.844 A.
+    # The estimate only holds while the core stays put; d_4 relocates far
+    # enough that the lattice around it re-relaxes and the estimate breaks.
+    # The site below is therefore the one chosen on the ring criterion, and its
+    # cut clears the atoms by 0.644 A, which is in line with the other five.
     wzt.model.DislocationDef(
         label="$d_4$",
         b=[1, 1, 0],
@@ -227,10 +235,30 @@ dislocations = [
         plane=(0, 0, 1),
         color=DISLOCATION_COLORS[3]
     ),
+    # d_5 is shifted by (-0.349, +0.195) A from the (18.57, 18.92) it used to
+    # sit at. That is a shift ACROSS its own cut, and it is there so that the
+    # cut runs down the middle of the gap between two atomic rows instead of
+    # along one of them. The rows leave a 1.836 A channel (the spacing across
+    # a <1 1 0> direction alternates 1.836 and 0.918 A), so a cut centred in
+    # the channel clears the atoms by 0.918 A; at the old site d_5's cut came
+    # within 0.334 A of them -- it was drawn THROUGH the row, while every
+    # other cut here keeps 0.57-0.82 A. Here it keeps 0.569 A, and the tee
+    # also ends up better centred in its ring (0.33 A from the centre, against
+    # 0.64 A before).
+    #
+    # The shift was measured on the finished configuration, not predicted from
+    # the undeformed lattice: the core travels about 3.1 A between the position
+    # it is defined at and the position it settles at, so the clearance of the
+    # cut has to be read off where the cut actually ends up. The drawn polyline
+    # was translated across its own normal and the clearance remeasured against
+    # the real atoms; the optimum is a single sharp peak at -0.40 A. Candidate
+    # sites taken from the undeformed lattice instead (the site + i a_1/4 +
+    # j a_2/4 grid that worked for d_4) all failed: they either left the
+    # clearance at 0.30-0.35 A or turned the core into a 12-ring.
     wzt.model.DislocationDef(
         label="$d_5$",
         b=[1, 1, 0],
-        position=[18.57, 18.92, 0] + offset_0,
+        position=[18.221, 19.115, 0] + offset_0,
         plane=(0, 0, 1),
         color=DISLOCATION_COLORS[4]
     ),

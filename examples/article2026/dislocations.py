@@ -152,7 +152,8 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
         dn_be_bz = (float(be_n), float(bz_n))
     initial_dn_local = dataclasses.replace(
         d_n, position=[0.0, 0, 0], b=[1.0, 0.0, 0.0],
-        half_plane=[0.0, 1.0, 0.0], b_ref=[1.0, 0.0, 0.0], be_bz=dn_be_bz)
+        half_plane=[0.0, 1.0, 0.0], b_ref=[1.0, 0.0, 0.0], be_bz=dn_be_bz,
+        be_bz_ref=getattr(d_n, "be_bz_ref", None) or dn_be_bz)
     # - Other dislocations
     initial_ds_local = [miller.preprocess_dislocation(d) for d in dislocations]
     # - Atoms
@@ -1278,6 +1279,65 @@ def _push_forward_local(bare):
     return cur
 
 
+# Eq. (22) carries the elemental field forward by F = F_SigmaN(x_d), and the
+# Burgers vector the carried field then encircles is NOT the lattice
+# translation the dislocation was defined with. Measured on the
+# six-dislocation example, the circuit of Eq. (23) around each core comes out
+# 0.06-0.28 A away from its lattice vector, worst at d_6 (3.115 A at
+# -55.12 deg against 3.180 A at -60.00 deg). A cut whose jump is not a lattice
+# translation cannot re-register: the two lips stay misfitted, and the cells
+# straddling the cut take up the misfit by stretching. That is where the
+# elongated cells along d_6's cut come from -- the hexagons on it run to an
+# aspect of 1.41 and bonds of 2.61 A, against 1.00 and 1.836 A in the perfect
+# lattice, and the two rows flanking the cut stand 3.24 A apart instead of
+# 1.836 A.
+#
+# The remedy is exact, because the map is linear. beta is linear in b, Eq. (22)
+# is linear in beta at a fixed F, and the circuit integral is linear in beta,
+# so the vector fed to the elemental field and the one the carried field
+# encircles are related by a 2x2 matrix,
+#
+#     b_encircled = M b_fed,
+#
+# and M is read off from two circuits, for b_fed = e_x and e_y. Feeding
+# M^-1 b_lattice therefore makes the field encircle exactly b_lattice. One
+# solve per dislocation per rotation, no iteration; checked against a direct
+# circuit, M b agrees with it to 1e-14.
+#
+# What it costs conceptually: the elemental field is then the Love solution of
+# a b that is NOT itself a lattice vector (for d_6, 3.250 A at -64.72 deg),
+# chosen so that the field Eq. (22) actually produces encircles one. The
+# pushed-forward field is what the atoms see, so that is arguably the quantity
+# to hold fixed, but it IS a change of model -- hence the switch.
+USE_LATTICE_BURGERS_CORRECTION = False
+# Radius [A] of the Burgers circuit M is read off, and the number of points on
+# it. The circuit of an elemental field is path-independent, so the radius only
+# has to stay clear of the core singularity; the integrand is smooth and
+# periodic, so the trapezoidal rule converges fast and few points are needed.
+LATTICE_BURGERS_RADIUS = 3.0
+LATTICE_BURGERS_POINTS = 2000
+
+
+def _carried_burgers(crystal, d, vec, F_sigma):
+    """
+    oint beta_d dx of Eq. (23), for the elemental field of `d` built with `vec`
+    in place of its Burgers vector and pushed forward by `F_sigma`.
+    """
+    vec = xp.asarray(vec, dtype=float)[:2]
+    mag = float(xp.linalg.norm(vec))
+    probe = _set_d(d, b=h2d([vec[0] / mag, vec[1] / mag, 0.0]),
+                   be_bz=(mag, 0.0), F_sigma=F_sigma)
+    r = LATTICE_BURGERS_RADIUS
+    t = xp.linspace(0.0, 2.0 * xp.pi, LATTICE_BURGERS_POINTS)
+    core = xp.asarray(d.position, dtype=float)[:2].reshape(1, 2)
+    pts = core + r * xp.stack([xp.cos(t), xp.sin(t)], axis=1)
+    dx = xp.stack([-r * xp.sin(t), r * xp.cos(t)], axis=1)
+    betas = beta_rotated(
+        crystal=crystal, d=probe, points=pts,
+        rotation_matrix=calculate_rotation_matrix_for_vector(v=probe.b))
+    return xp.trapezoid(xp.einsum("nij,nj->ni", betas, dx), t, axis=0)
+
+
 def beta_sigma(points: xp.ndarray, crystal, d_state: DislocationsState,
                exclude_beta: Optional[Set] = None,
                return_beta: Optional[int] = None, return_all_beta: bool = False, debug=False):
@@ -1683,10 +1743,30 @@ def rotate_dislocation(crystal, d_state, rotated_dislocation, exclude_beta):
         bref = bv
     bref = h2d(bref).squeeze()[:2]
 
-    bv_rotated = F.dot(bref)
-    # Rescale the vector to the original norm.
-    new_b = bv_rotated / xp.linalg.norm(bv_rotated) * orig_norm
-    new_b = h2d(new_b.tolist() + [0])
+    be_bz = getattr(rotated_dislocation, "be_bz", None)
+    new_be_bz = be_bz
+    if USE_LATTICE_BURGERS_CORRECTION:
+        # Feed the elemental field M^-1 b_lattice instead of b_ref, so that the
+        # field Eq. (22) produces encircles the lattice translation exactly.
+        # `be_bz_ref` and not `be_bz` on the right-hand side: the correction is
+        # recomputed from the DEFINED Burgers vector at every pass, never
+        # compounded on top of the previous one.
+        be_ref, bz_ref = (getattr(rotated_dislocation, "be_bz_ref", None)
+                          or be_bz or (1.0, 0.0))
+        b_lattice = bref / xp.linalg.norm(bref) * be_ref
+        M = xp.column_stack([
+            _carried_burgers(crystal, rotated_dislocation, [1.0, 0.0], d2h(F)),
+            _carried_burgers(crystal, rotated_dislocation, [0.0, 1.0], d2h(F)),
+        ])
+        b_eff = xp.linalg.solve(M, b_lattice)
+        # `b` carries the direction only; the length lives in `be_bz`.
+        new_b = h2d((b_eff / xp.linalg.norm(b_eff) * orig_norm).tolist() + [0])
+        new_be_bz = (float(xp.linalg.norm(b_eff)), bz_ref)
+    else:
+        bv_rotated = F.dot(bref)
+        # Rescale the vector to the original norm.
+        new_b = bv_rotated / xp.linalg.norm(bv_rotated) * orig_norm
+        new_b = h2d(new_b.tolist() + [0])
 
     # The half-plane is a MATERIAL plane, so it stays perpendicular to b only in
     # the reference lattice: F h and F b are not perpendicular once the lattice
@@ -1702,7 +1782,7 @@ def rotate_dislocation(crystal, d_state, rotated_dislocation, exclude_beta):
     # needs it when this dislocation's elemental field is evaluated, so it
     # travels with the dislocation (cf. `half_plane`).
     new_d = _set_d(rotated_dislocation, b=new_b, half_plane=new_h,
-                   F_sigma=d2h(F))
+                   F_sigma=d2h(F), be_bz=new_be_bz)
     # TODO po co ten obrot tutaj?
     # global_rm = get_rotation_matrix(
     #     p=p, bv=[1.0, 0.0, 0.0],
