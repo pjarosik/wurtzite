@@ -34,14 +34,25 @@ def line_integral(path, vals):
 
 class MillerIndices:
 
-    def __init__(self, crystal, dislocation):
+    def __init__(self, crystal, dislocation, frame_vector=None):
+        """
+        The frame of an insertion: OX along the Burgers vector of the
+        dislocation being inserted, OZ along its plane normal.
+
+        :param frame_vector: Miller indices of the direction OX is to be laid
+          along instead of the Burgers vector. The cut is traced along the -OX
+          axis of this frame (see dislocations.get_glide_plane), so this is how
+          a dislocation is cut along the glide plane of a direction other than
+          its own b -- cf. DislocationDef.glide_plane_b.
+        """
         cell = crystal.cell
         position = xp.asarray(dislocation.position)
         burgers_vector = xp.asarray(dislocation.b)
         plane = xp.asarray(dislocation.plane)
         position = position.reshape(-1, 1)
         self.rt = get_rigid_rotation_tensor_miller(
-            burgers_vector=burgers_vector,
+            burgers_vector=(burgers_vector if frame_vector is None
+                            else xp.asarray(frame_vector)),
             plane=plane,
             cell=cell
         )

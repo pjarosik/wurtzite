@@ -161,6 +161,22 @@ class DislocationDef:
     plane: tuple
     label: str = "d"
     color: str = "brown"
+    # Miller indices of the direction whose glide plane this dislocation is to
+    # be cut along, when that is NOT the direction of its own Burgers vector.
+    # `dislocations.displace()` builds the local frame of an insertion from the
+    # Burgers vector of the dislocation being inserted, and the cut is traced
+    # from the core along the -OX axis of that frame, i.e. along -b. Setting
+    # this field builds the frame from the given direction instead: the
+    # elemental field is still the field of `b` (it is rotated into the frame),
+    # but the lattice is torn along the glide plane of this direction.
+    #
+    # It is what lets two dislocations sharing one core come out as the single
+    # dislocation their Burgers vectors add up to: their fields superpose to
+    # the field of b_1 + b_2 wherever they are put, but unless both are cut
+    # along the glide plane of b_1 + b_2 the lattice is torn along two
+    # different planes and the pair does not close up. See
+    # 2_dislocations_merge.py.
+    glide_plane_b: np.ndarray = None
     # Which line stands for the glide plane of this dislocation in the figures:
     # "traced" -- the cut as the ODE of Eq. (29) traces it; "midpoints" -- the
     # polyline through the midpoints of the bonds that cut crosses, which

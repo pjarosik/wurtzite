@@ -109,11 +109,48 @@ def postprocess_dislocations(d_state, miller):
     return DislocationsState(ds=new_ds, ds_rt=d_state.ds_rt)
 
 
+def _same_core_groups(ds, tolerance):
+    """
+    Which dislocations sit on one core, as one set of indices per dislocation
+    (always containing the dislocation itself).
+
+    Two dislocations sharing a core are one dislocation carrying the sum of
+    their Burgers vectors: their elemental fields superpose to the field of
+    that sum (CoincidentDislocations.mac -- beta is linear in b), the circuit
+    around the shared core returns the sum, and the pair moves as one. Neither
+    of them may therefore be pushed forward by the field of the other, Eq.
+    (22), nor integrated through it, Eq. (29): that field is singular at the
+    very point where it would have to be evaluated. It is the same exclusion
+    that keeps a dislocation from feeling its own field, applied to the
+    dislocation it is part of.
+
+    Left to itself the algorithm does not survive the omission. Measured on
+    2_dislocations_merge.py, with a second dislocation inserted onto the core
+    of the first: Eq. (29) does not converge (the residual wanders between 0.1
+    and 1.3 A over 20 iterations instead of falling below 1e-3), F_SigmaN(x_d)
+    does not settle (changes of up to 7 after 50 passes, the elemental field
+    reaching |beta| ~ 1.8 at the 0.28 A the cores end up apart), and what comes
+    out encircles 5.21 A at 158 deg where the sum of the two Burgers vectors is
+    3.18 A at 180 deg, with a 4-ring where the core should be.
+
+    :param tolerance: how close two cores have to be [A] to count as one. It is
+      a guard against floating-point noise in a configuration that is MEANT to
+      have coincident cores, not a physical distance; 0.0 asks for equality,
+      and a negative value asks for no grouping at all, i.e. for the behaviour
+      the code had before this rule, which is how the paragraph above was
+      measured.
+    """
+    pos = [np.asarray(d2h(d.position), dtype=float)[:2] for d in ds]
+    return [{i} | {j for j, q in enumerate(pos)
+                   if float(np.linalg.norm(p - q)) <= tolerance}
+            for i, p in enumerate(pos)]
+
+
 def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n_points=30000,
              glide_plane_margin=35, points=(), debug=False, only_inv=False, skip_ds=False, skip_atoms=False,
              same_excluded=False, only_noninv=False, plot_local_planes=False, plot_local=False, custom_paths=dict(),
              method="picard", tol=None, n_f_sigma_passes=50,
-             f_sigma_tol=1e-12):
+             f_sigma_tol=1e-12, coincident_tolerance=0.0):
     """
     Displaces the given crystal lattice according to the displacements
     caused by the dislocation d.
@@ -135,30 +172,62 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
       code did before. Ignored for method="picard".
     :param f_sigma_tol: the passes above are stopped as soon as no component of
       any F_SigmaN(x_d) moves by more than this.
+    :param coincident_tolerance: how close two cores have to be [A] before the
+      dislocations are taken to sit on ONE core, and each of them is left out
+      of what the other feels, exactly as every dislocation is already left out
+      of what it feels itself (see `_same_core_groups`). 0.0, the default,
+      leaves the behaviour of a configuration of distinct cores untouched.
     """
 
     # Move all entities into the coordinate system centered in the dislocation d.
-    miller = MillerIndices(crystal=crystal, dislocation=d_n)
+    #
+    # The frame is laid along the Burgers vector of d_n, unless d_n asks to be
+    # cut along the glide plane of another direction (DislocationDef
+    # .glide_plane_b): the cut is traced along the -OX axis of this frame, so
+    # the frame is what decides which plane the lattice is torn along, while
+    # the elemental field follows `b` whatever the frame is -- beta_sigma()
+    # rotates every dislocation by calculate_rotation_matrix_for_vector(d.b).
+    frame_b = getattr(d_n, "glide_plane_b", None)
+    miller = MillerIndices(crystal=crystal, dislocation=d_n,
+                           frame_vector=frame_b)
     # (n atoms, 3)
     # - The introduced dislocation (move to the (0, 0, 0))
     # Every dislocation passes through here once, as the one being inserted, and
     # that is the only moment its `b` is still the Miller triple it was defined
-    # with -- below it becomes [1, 0, 0], the OX axis of its own frame. So this
-    # is where (b_e, b_z) is read off and attached to it, to be carried along
-    # from then on (cf. DislocationDef.be_bz).
+    # with -- below it becomes its direction in the frame of the insertion,
+    # which is [1, 0, 0] unless the frame was laid along another direction. So
+    # this is where (b_e, b_z) is read off and attached to it, to be carried
+    # along from then on (cf. DislocationDef.be_bz).
     dn_be_bz = getattr(d_n, "be_bz", None)
     if dn_be_bz is None:
         be_n, bz_n = get_be_bz(crystal.cell, d_n.b)
         dn_be_bz = (float(be_n), float(bz_n))
+    if frame_b is None:
+        b_local = xp.asarray([1.0, 0.0, 0.0])
+    else:
+        b_local = h2d(crystal.cell.to_cartesian_indices(d2h(d_n.b)))
+        b_local = miller.preprocess_vector(b_local)
+        b_local = b_local / xp.linalg.norm(b_local)
+    half_plane_local = h2d([-b_local[1], b_local[0], 0.0])
     initial_dn_local = dataclasses.replace(
-        d_n, position=[0.0, 0, 0], b=[1.0, 0.0, 0.0],
-        half_plane=[0.0, 1.0, 0.0], b_ref=[1.0, 0.0, 0.0], be_bz=dn_be_bz,
+        d_n, position=[0.0, 0, 0], b=d2h(b_local).tolist(),
+        half_plane=d2h(half_plane_local).tolist(),
+        b_ref=d2h(b_local).tolist(), be_bz=dn_be_bz,
         be_bz_ref=getattr(d_n, "be_bz_ref", None) or dn_be_bz)
     # - Other dislocations
     initial_ds_local = [miller.preprocess_dislocation(d) for d in dislocations]
     # - Atoms
     initial_atoms_local = miller.preprocess(h2d(crystal.coordinates))
     all_dislocations_local = initial_ds_local + [initial_dn_local]
+
+    # Dislocations sharing one core are ONE dislocation, whose Burgers vector
+    # is the sum of theirs, so none of them may be pushed forward by the field
+    # of another, or integrated through it: at a shared core that field is the
+    # singular field of the dislocation they together are. The groups are
+    # fixed here, from the positions the insertion starts at, because they say
+    # which dislocations the configuration is built of and not where they
+    # happen to be at some iteration.
+    same_core = _same_core_groups(all_dislocations_local, coincident_tolerance)
 
     points_local = None
     if points:
@@ -177,7 +246,7 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
     for i in range(len(d_state.ds)):
         glide_plane = find_glide_plane(
             crystal, d_state, margin=glide_plane_margin, dislocation_nr=i,
-            atoms_local=initial_atoms_local)
+            atoms_local=initial_atoms_local, exclude_beta=same_core[i])
         glide_planes.append(glide_plane)
 
     # Initialize with u = 0.
@@ -232,7 +301,7 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
                 new_d = rotate_dislocation(
                     crystal=crystal, d_state=d_state,
                     rotated_dislocation=rotated,
-                    exclude_beta={j}
+                    exclude_beta=same_core[j]
                 )
                 new_ds.append(new_d)
                 # IGNORE
@@ -301,15 +370,17 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
                 reference_p = h2d(initial_d_state.ds[j].position)
                 jacobian_dislocations = None
                 if method == "newton":
-                    jacobian_dislocations = set(range(n_prev)) - {j}
+                    jacobian_dislocations = set(range(n_prev)) - same_core[j]
                 current_u, aux_d = get_u_new(  # (3, )
                     crystal=crystal,
                     x=reference_p.reshape(1, -1),
                     initial_d_state=initial_d_state,
                     current_d_state=d_state,
                     d_n=initial_d_state.ds[-1],
-                    # Exclude beta for the displaced dislocation
-                    exclude_beta={j},
+                    # Exclude beta for the displaced dislocation, and for
+                    # any dislocation sharing its core -- together they are one
+                    # dislocation, which does not move itself.
+                    exclude_beta=same_core[j],
                     skip_np1=False,
                     n_points=n_points,
                     jacobian_dislocations=jacobian_dislocations,
@@ -387,7 +458,7 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
     for i in range(len(d_state.ds)):
         glide_plane = find_glide_plane(
             crystal, initial_d_state, margin=glide_plane_margin, dislocation_nr=i, debug=True,
-            atoms_local=initial_atoms_local)
+            atoms_local=initial_atoms_local, exclude_beta=same_core[i])
         glide_planes.append(glide_plane)
     draw_normal_from_b = (TRACE_GLIDE_PLANE_ALONG_B
                           and USE_LATTICE_BURGERS_CORRECTION)
@@ -396,7 +467,7 @@ def displace(crystal, dislocations, d_n, n_iters=3, alpha=1.0, skip_np1=False, n
             find_glide_plane(
                 crystal, initial_d_state, margin=glide_plane_margin,
                 dislocation_nr=i, atoms_local=initial_atoms_local,
-                normal_from_b=True)
+                normal_from_b=True, exclude_beta=same_core[i])
             for i in range(len(d_state.ds))
         ]
     else:
@@ -2108,7 +2179,15 @@ TRACE_GLIDE_PLANE_ALONG_B = False
 
 
 def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
-                    atoms_local=None, normal_from_b=False):
+                    atoms_local=None, normal_from_b=False, exclude_beta=None):
+    """
+    :param exclude_beta: the dislocations whose field the cut is traced
+      without. It is the dislocation itself, and any dislocation sharing its
+      core -- the cut of a coincident pair is the cut of the single
+      dislocation the two stand for, cf. `_same_core_groups`.
+    """
+    if exclude_beta is None:
+        exclude_beta = {dislocation_nr}
     d_n = d_state.ds[dislocation_nr]
     # NOTE: y0 must be determined for the system located in d2
     f21 = []
@@ -2140,7 +2219,7 @@ def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
         core_pt = np.asarray(d2h(d_n.position), dtype=float)[:2].reshape(1, -1)
         core_beta = d2h(beta_sigma(points=core_pt, crystal=crystal,
                                    d_state=d_state,
-                                   exclude_beta={dislocation_nr})).squeeze()
+                                   exclude_beta=exclude_beta)).squeeze()
         b_loc = np.asarray(d2h(d_n.b), dtype=float)[:2]
         b_loc = b_loc / max(np.linalg.norm(b_loc), 1e-12)
         ref_dir = (np.eye(2) - core_beta).dot(b_loc)
@@ -2153,7 +2232,7 @@ def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
             points=point,
             crystal=crystal,
             d_state=d_state,
-            exclude_beta={dislocation_nr},
+            exclude_beta=exclude_beta,
             return_all_beta=True,
         )
         betas = d2h(betas).squeeze()
@@ -2196,12 +2275,13 @@ def get_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
 
 
 def find_glide_plane(crystal, d_state, dislocation_nr, margin=45, debug=False,
-                     atoms_local=None, normal_from_b=False):
+                     atoms_local=None, normal_from_b=False, exclude_beta=None):
     return h2d(get_glide_plane(crystal=crystal, d_state=d_state,
                                dislocation_nr=dislocation_nr,
                                margin=margin, debug=debug,
                                atoms_local=atoms_local,
-                               normal_from_b=normal_from_b))
+                               normal_from_b=normal_from_b,
+                               exclude_beta=exclude_beta))
 
 
 def calculate_energies(l, local_coordinates, d_state):
