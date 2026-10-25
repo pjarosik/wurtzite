@@ -105,12 +105,19 @@ B_SUM = [-1, 0, 0]
 # The glide plane both of them are cut along: that of the sum.
 GLIDE_B = B_SUM
 
-# Where d_1 goes in. The site is the one the lattice offers in the middle of
-# the crystal; the merged core ends up about 2 A from it.
+# Where d_1 goes in, and -- since a dislocation does not displace itself, and
+# the pair is one dislocation -- where the merged core stays.
+#
+# The site is measured, by the criterion 6_dislocations_8.py uses for d_4: the
+# dislocation of the sum, 1/3[-2 1 1 0], was inserted into the perfect lattice
+# at each site of the grid x_c + i a_1/4 + j a_2/4, i, j = 0..3, over the
+# middle of the crystal, and each core was read off the face of the bond graph
+# that holds it. (19.875, 18.360) is the best of the sixteen: an 8-ring with
+# the tee 0.50 A from its centre and nothing else out of place
+# ({6: 54, 8: 1} within 14 A). The centre of the crystal itself,
+# (19.875, 16.983), gives a 10-ring, and seven of the sites give a 4-ring.
+D1_POSITION = [19.875, 18.360, 0.0]
 _atoms_xy = np.asarray(l0.coordinates, dtype=float)[:, :2]
-D1_POSITION = [float(np.round(0.5 * (_atoms_xy[:, 0].min() + _atoms_xy[:, 0].max()), 3)),
-               float(np.round(0.5 * (_atoms_xy[:, 1].min() + _atoms_xy[:, 1].max()), 3)),
-               0.0]
 
 COLORS = ["brown", "#2a78d6", "#0b6b3a"]
 
