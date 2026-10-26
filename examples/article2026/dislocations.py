@@ -1399,9 +1399,26 @@ def _push_forward_local(bare):
 # What it costs conceptually: the elemental field is then the Love solution of
 # a b that is NOT itself a lattice vector (for d_6, 3.250 A at -64.72 deg),
 # chosen so that the field Eq. (22) actually produces encircles one. The
-# pushed-forward field is what the atoms see, so that is arguably the quantity
-# to hold fixed, but it IS a change of model -- hence the switch.
-USE_LATTICE_BURGERS_CORRECTION = False
+# pushed-forward field is what the atoms see, so that is the quantity to hold
+# fixed, which is why the correction is on.
+#
+# On the six-dislocation example it does what it was written for. The hexagons
+# straddling the cut of d_6 go from an aspect of 1.248 (max 1.410) to 1.096
+# (max 1.217), against 1.084 in the bulk of the panel and 1.000 in the perfect
+# lattice, and the longest bond in the whole panel falls from 2.602 A to
+# 1.992 A. The cuts of d_3 and d_5 pay about 0.05 of aspect for it (1.222 ->
+# 1.260 and 1.127 -> 1.195), and no bond anywhere is left above 2.03 A.
+#
+# What it does NOT fix is the second half of the same problem: b comes out a
+# lattice vector, but it no longer lies in the plane the lattice tears along,
+# and for an edge dislocation the two coincide by definition. The tee, drawn
+# from b, and the glide line, traced by Eq. (29), therefore stand up to 13.5
+# deg apart at d_6 (6.8-8.3 deg at d_1, d_2 and d_4), where with the
+# correction off they agree to 4 deg. Closing that needs the reference plane
+# to be chosen so that its material image carries the corrected b, which is a
+# change to the crystallography of the reference lattice, not to this switch
+# -- see TRACE_GLIDE_PLANE_ALONG_B, which measures the gap.
+USE_LATTICE_BURGERS_CORRECTION = True
 # Radius [A] of the Burgers circuit M is read off, and the number of points on
 # it. The circuit of an elemental field is path-independent, so the radius only
 # has to stay clear of the core singularity; the integrand is smooth and
