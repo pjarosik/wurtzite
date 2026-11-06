@@ -1449,7 +1449,8 @@ def _carried_burgers(crystal, d, vec, F_sigma):
 
 def beta_sigma(points: xp.ndarray, crystal, d_state: DislocationsState,
                exclude_beta: Optional[Set] = None,
-               return_beta: Optional[int] = None, return_all_beta: bool = False, debug=False):
+               return_beta: Optional[int] = None, return_all_beta: bool = False,
+               debug=False):
 
     # Points oraz d_state (opis stanu dyslokacji): punkty są w układzie współrzędnych:
     # - zaczepionym w wstawianej dyslokacji (ostatnia dysloakacja z d_state.ds)
