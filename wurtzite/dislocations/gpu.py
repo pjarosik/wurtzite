@@ -9,8 +9,6 @@ if os.environ.get("WURTZITE_USE_GPU"):
     USE_GPU = True
     import cupy as cp
     xp = cp
-else:
-    print("USING CPU")
 
 
 ## --- GPU COMPATIBILTIY FUNCTIONS

@@ -1,4 +1,4 @@
-from gpu_compatibility import xp
+from wurtzite.dislocations.gpu import xp
 
 NU = 0.35
 BETA_ONES = xp.eye(3)  # Jedynka 3x3

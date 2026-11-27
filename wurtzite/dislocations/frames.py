@@ -1,5 +1,5 @@
 import numpy as np
-from gpu_compatibility import xp, d2h, h2d
+from wurtzite.dislocations.gpu import xp, d2h, h2d
 import wurtzite as wzt
 import dataclasses
 

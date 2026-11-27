@@ -1,5 +1,5 @@
 import os
-from gpu_compatibility import xp, d2h, h2d
+from wurtzite.dislocations.gpu import xp, d2h, h2d
 import numpy as np
 from typing import List, Optional, Set
 
@@ -7,14 +7,17 @@ import wurtzite as wzt
 import matplotlib.pyplot as plt
 import scipy.integrate
 import dataclasses
-from astar import astar, interpolate_path
+from wurtzite.dislocations.paths import astar, interpolate_path
 import copy
 from scipy.integrate import quad_vec
 import sys
-from utils import get_be_bz, broadcast_eye, get_line, line_integral, \
+from wurtzite.dislocations.frames import get_be_bz, broadcast_eye, get_line, line_integral, \
     MillerIndices
 
-from constants import *
+from wurtzite.dislocations.constants import *
+
+# numpy < 2.0 has trapz only.
+_trapezoid = getattr(xp, "trapezoid", None) or xp.trapz
 import heapq
 import time
 from scipy.sparse import csr_matrix
@@ -1444,7 +1447,7 @@ def _carried_burgers(crystal, d, vec, F_sigma):
     betas = beta_rotated(
         crystal=crystal, d=probe, points=pts,
         rotation_matrix=calculate_rotation_matrix_for_vector(v=probe.b))
-    return xp.trapezoid(xp.einsum("nij,nj->ni", betas, dx), t, axis=0)
+    return _trapezoid(xp.einsum("nij,nj->ni", betas, dx), t, axis=0)
 
 
 def beta_sigma(points: xp.ndarray, crystal, d_state: DislocationsState,

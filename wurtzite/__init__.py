@@ -6,3 +6,4 @@ from wurtzite import dislocations
 from wurtzite import io
 from wurtzite import generate
 from wurtzite import utils
+from wurtzite import view

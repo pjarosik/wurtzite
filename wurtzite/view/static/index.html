@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visual Editor of Crystal Defects</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- The layout follows the vecds application: a menu bar, the information
+     line, the display with a panel of view controls on its right, and a
+     status bar. -->
+<nav id="menubar" class="menubar" aria-label="Main menu"></nav>
+<div class="infobar">
+  <span id="info">WURTZITE</span>
+  <span class="mode" role="group" aria-label="Display">
+    <button type="button" id="mode-2d" class="active">2D</button>
+    <button type="button" id="mode-3d">3D</button>
+  </span>
+</div>
+<main class="main">
+  <section class="display">
+    <div id="view2d" class="view"></div>
+    <div id="view3d" class="view" hidden></div>
+    <div id="hint" class="hint"></div>
+  </section>
+  <aside class="dock" aria-label="View">
+    <label>Rotation around global <b class="z">Z</b>
+      <input id="dock-theta" type="text" inputmode="decimal" value="0.000"></label>
+    <label>Rotation around local <b class="y">Y</b>
+      <input id="dock-phi" type="text" inputmode="decimal" value="0.000"></label>
+    <label>Rotation around local <b class="x">X</b>
+      <input id="dock-psi" type="text" inputmode="decimal" value="0.000"></label>
+    <label>Position X
+      <input id="dock-x" type="text" inputmode="decimal" value="0.000"></label>
+    <label>Position Y
+      <input id="dock-y" type="text" inputmode="decimal" value="0.000"></label>
+    <label>Distance
+      <input id="dock-distance" type="text" inputmode="decimal" value="1.000"></label>
+    <label>Plane Z
+      <input id="dock-plane" type="text" inputmode="decimal" value="0.000"></label>
+    <div class="dislocations">
+      <div class="title">Dislocations</div>
+      <ol id="dislocations"></ol>
+      <div class="buttons">
+        <button type="button" id="btn-add">Add…</button>
+        <button type="button" id="btn-move">Move last…</button>
+        <button type="button" id="btn-undo">Undo</button>
+      </div>
+    </div>
+  </aside>
+</main>
+<footer class="statusbar">
+  <span id="status" role="status">Ready</span>
+  <progress id="progress" max="1" value="0" hidden></progress>
+  <span id="coords"></span>
+</footer>
+<dialog id="dialog"></dialog>
+<script src="view2d.js" defer></script>
+<script src="view3d.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>

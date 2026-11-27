@@ -1,0 +1,13 @@
+{
+  "name": "wurtzite-view",
+  "version": "0.1.0",
+  "description": "Visual editor of crystal defects: a desktop window around `python -m wurtzite.view`",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  }
+}
